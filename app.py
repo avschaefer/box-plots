@@ -300,12 +300,14 @@ def main():
     # Dimensions & Scale Settings (Compact Bar)
     st.markdown("### Chart Settings")
     
-    col_d1, col_d2, col_d3, col_d4 = st.columns([1, 1, 1, 1])
+    # Create columns with limited width for inputs
+    col_d1, col_d2, col_spacer1 = st.columns([1, 1, 5])
     with col_d1:
         chart_width = st.number_input("Width (px)", value=800, step=50)
     with col_d2:
         chart_height = st.number_input("Height (px)", value=600, step=50)
     
+    col_d3, col_d4, col_spacer2 = st.columns([1, 1, 5])
     with col_d3:
         y_min = st.number_input("Y Min", value=default_y_min, step=10)
     with col_d4:
@@ -370,6 +372,94 @@ def main():
             fig.update_yaxes(range=y_range)
             
         st.plotly_chart(fig, use_container_width=False)
+        
+        # --- Statistics Summary Table ---
+        st.markdown("---")
+        st.markdown("### Statistics Summary")
+        
+        # Calculate statistics for each group combination, organized by outer then inner
+        stats_by_outer = {}
+        
+        # Group by outer group and inner group
+        grouped = df_labeled.groupby([x_axis_col, color_col])['Volume']
+        
+        for (outer_val, inner_val), group_data in grouped:
+            if outer_val not in stats_by_outer:
+                stats_by_outer[outer_val] = {}
+            
+            n_samples = len(group_data)
+            mean_val = group_data.mean()
+            std_val = group_data.std()
+            cv_val = (std_val / mean_val * 100) if mean_val != 0 else 0  # Coefficient of Variation as percentage
+            
+            stats_by_outer[outer_val][inner_val] = {
+                '# Samples': n_samples,
+                'Mean': round(mean_val, 2),
+                'Std Dev': round(std_val, 2),
+                'CV (%)': round(cv_val, 2)
+            }
+        
+        # Calculate pooled statistics (all data combined)
+        pooled_n = len(df_labeled['Volume'])
+        pooled_mean = df_labeled['Volume'].mean()
+        pooled_std = df_labeled['Volume'].std()
+        pooled_cv = (pooled_std / pooled_mean * 100) if pooled_mean != 0 else 0
+        
+        # Build HTML table with merged header cells (smaller font and narrower width, left-aligned)
+        html_table = '<table style="border-collapse: collapse; width: auto; max-width: 80%; font-family: Arial, sans-serif; font-size: 12px;">'
+        
+        # First header row: Outer groups with merged cells
+        html_table += '<thead><tr style="background-color: #f0f0f0;">'
+        html_table += '<th style="border: 1px solid #ddd; padding: 6px; text-align: left; font-size: 12px;">Statistic</th>'
+        
+        outer_groups = sorted(stats_by_outer.keys())
+        for outer_val in outer_groups:
+            inner_count = len(stats_by_outer[outer_val])
+            html_table += f'<th colspan="{inner_count}" style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;">{outer_val}</th>'
+        
+        html_table += '<th style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;">Pooled</th>'
+        html_table += '</tr>'
+        
+        # Second header row: Inner groups
+        html_table += '<tr style="background-color: #f0f0f0;">'
+        html_table += '<th style="border: 1px solid #ddd; padding: 6px; text-align: left; font-size: 12px;"></th>'  # Empty cell above Statistic
+        
+        for outer_val in outer_groups:
+            for inner_val in sorted(stats_by_outer[outer_val].keys()):
+                html_table += f'<th style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;">{inner_val}</th>'
+        
+        html_table += '<th style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;"></th>'  # Empty cell above Pooled
+        html_table += '</tr></thead>'
+        
+        # Data rows
+        html_table += '<tbody>'
+        stats_order = ['# Samples', 'Mean', 'Std Dev', 'CV (%)']
+        for stat in stats_order:
+            html_table += '<tr>'
+            html_table += f'<td style="border: 1px solid #ddd; padding: 6px; font-weight: bold; font-size: 12px;">{stat}</td>'
+            
+            # Data for each outer/inner combination
+            for outer_val in outer_groups:
+                for inner_val in sorted(stats_by_outer[outer_val].keys()):
+                    value = stats_by_outer[outer_val][inner_val][stat]
+                    html_table += f'<td style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;">{value}</td>'
+            
+            # Pooled data
+            if stat == '# Samples':
+                pooled_value = pooled_n
+            elif stat == 'Mean':
+                pooled_value = round(pooled_mean, 2)
+            elif stat == 'Std Dev':
+                pooled_value = round(pooled_std, 2)
+            elif stat == 'CV (%)':
+                pooled_value = round(pooled_cv, 2)
+            
+            html_table += f'<td style="border: 1px solid #ddd; padding: 6px; text-align: center; font-size: 12px;">{pooled_value}</td>'
+            html_table += '</tr>'
+        
+        html_table += '</tbody></table>'
+        
+        st.markdown(html_table, unsafe_allow_html=True)
         
     except Exception as e:
         st.error(f"Error creating plot: {e}")
