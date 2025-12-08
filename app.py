@@ -27,15 +27,29 @@ def load_and_clean_data(uploaded_file):
                 df[col] = pd.to_numeric(df[col], errors='coerce')
                 numeric_cols.append(col)
         
-        # Force Volume_Target to string
-        if 'Volume_Target' in df.columns:
-            df['Volume_Target'] = df['Volume_Target'].astype(str)
-            df['Volume_Target'] = df['Volume_Target'].apply(lambda x: x.replace('.0', '') if x.endswith('.0') else x)
+        # Handle Target_Volume column (check both possible names)
+        target_volume_col = None
+        for col_name in ['Target_Volume', 'Volume_Target', 'TARGET VOLUME', 'Target Volume']:
+            if col_name in df.columns:
+                target_volume_col = col_name
+                df[target_volume_col] = df[target_volume_col].astype(str)
+                df[target_volume_col] = df[target_volume_col].apply(lambda x: x.replace('.0', '') if x.endswith('.0') else x)
+                break
 
-        # Identify categorical columns (object/string or date)
-        # We start with specific ones requested, but can also auto-detect others
-        potential_categorical = ['Fluid', 'Device', 'Volume_Target', 'Operator', 'Date']
-        categorical_cols = [c for c in potential_categorical if c in df.columns]
+        # Identify categorical columns (object/string) - Explicitly excluding Date per requirements
+        # Check for various possible column name variations
+        potential_categorical = ['Fluid', 'Device', 'Operator']
+        if target_volume_col:
+            potential_categorical.append(target_volume_col)
+        
+        # Find matching columns (case-insensitive check)
+        categorical_cols = []
+        df_cols_lower = {col.lower(): col for col in df.columns}
+        for cat in potential_categorical:
+            if cat in df.columns:
+                categorical_cols.append(cat)
+            elif cat.lower() in df_cols_lower:
+                categorical_cols.append(df_cols_lower[cat.lower()])
 
         return df, numeric_cols, categorical_cols
 
@@ -45,9 +59,9 @@ def load_and_clean_data(uploaded_file):
 
 def main():
     st.set_page_config(page_title="Box Plot Configurator", layout="wide")
-    st.title("Box Plot Configurator")
-
+    
     # --- Sidebar: Control Panel ---
+    st.sidebar.title("Box Plot Configurator")
     st.sidebar.header("Configuration")
     
     # Upload
@@ -64,69 +78,222 @@ def main():
     if df is None:
         st.stop()
     
-    if not numeric_cols:
-        st.error("No numeric columns found (Weight, Volume, Density, Viscosity).")
-        st.stop()
-    if not categorical_cols:
-        st.error("No categorical columns found (Fluid, Device, Volume_Target, Operator, Date).")
+    if 'Volume' not in numeric_cols:
+        st.error("'Volume' column is missing from the data.")
         st.stop()
 
+    if not categorical_cols:
+        st.error("No categorical columns found (Fluid, Device, Target_Volume, Operator).")
+        st.stop()
+
+    # Create display names for categorical columns (replace underscores with spaces)
+    def format_column_name(col_name):
+        """Replace underscores with spaces for display"""
+        return col_name.replace('_', ' ')
+    
+    categorical_cols_display = [format_column_name(col) for col in categorical_cols]
+    
+    # Create mapping from display name back to actual column name
+    display_to_actual = {format_column_name(col): col for col in categorical_cols}
+
     # --- Section A: Data Mapping ---
-    with st.sidebar.expander("Section A: Data Mapping", expanded=True):
-        y_axis_col = st.radio("Y-Axis (Metric)", numeric_cols)
-        
-        # Default indices for selection convenience
+    with st.sidebar.expander("Section A: Grouping", expanded=True):
+        # Y-Axis is hardcoded to Volume
+        # Default: Outer Group = Target Volume, Inner Group = Operator
         idx_outer = 0
-        idx_inner = 1 if len(categorical_cols) > 1 else 0
+        idx_inner = 0
         
-        x_axis_col = st.selectbox("X-Axis (Outer Group)", categorical_cols, index=idx_outer)
-        color_col = st.selectbox("Sub-Group (Inner Color)", categorical_cols, index=idx_inner)
+        # Find Target_Volume column for outer group (check various possible names)
+        target_volume_idx = None
+        for col_name in ['Target_Volume', 'Volume_Target', 'TARGET VOLUME', 'Target Volume']:
+            if col_name in categorical_cols:
+                target_volume_idx = categorical_cols.index(col_name)
+                break
+        
+        # Find Operator column for inner group
+        operator_idx = None
+        if 'Operator' in categorical_cols:
+            operator_idx = categorical_cols.index('Operator')
+        
+        # Set defaults
+        if target_volume_idx is not None:
+            idx_outer = target_volume_idx
+        
+        if operator_idx is not None:
+            idx_inner = operator_idx
+        elif len(categorical_cols) > 1:
+            # Fallback: use first available column that's not the outer group
+            idx_inner = 1 if idx_outer == 0 else 0
+        
+        x_axis_col_display = st.selectbox("Outer Group", categorical_cols_display, index=idx_outer)
+        color_col_display = st.selectbox("Inner Group", categorical_cols_display, index=idx_inner)
+        
+        # Convert display names back to actual column names
+        x_axis_col = display_to_actual[x_axis_col_display]
+        color_col = display_to_actual[color_col_display]
 
     # --- Section B: Chart Text & Labels ---
     with st.sidebar.expander("Section B: Labels"):
-        chart_title = st.text_input("Chart Title", f"{y_axis_col} by {x_axis_col}")
-        x_label = st.text_input("X-Axis Label", x_axis_col)
-        y_label = st.text_input("Y-Axis Label", y_axis_col)
-        legend_title = st.text_input("Legend Title", color_col)
+        chart_title = st.text_input("Chart Title", f"Volume by {x_axis_col_display}")
+        
+        # Get unique values for labeling
+        outer_group_values = sorted(df[x_axis_col].unique())
+        inner_group_values = sorted(df[color_col].unique())
+        
+        st.markdown("**Outer Group Labels**")
+        outer_group_labels = {}
+        for val in outer_group_values:
+            default_label = f"{x_axis_col_display} {val}"
+            outer_group_labels[val] = st.text_input(
+                f"Label for '{val}'",
+                value=default_label,
+                key=f"outer_label_{val}"
+            )
+        
+        st.markdown("**Inner Group Labels**")
+        inner_group_labels = {}
+        for val in inner_group_values:
+            default_label = f"{color_col_display} {val}"
+            inner_group_labels[val] = st.text_input(
+                f"Label for '{val}'",
+                value=default_label,
+                key=f"inner_label_{val}"
+            )
+        
+        y_label = st.text_input("Y-Axis Label", "Volume")
 
     # --- Section C: Visual Styling ---
-    with st.sidebar.expander("Section C: Styling"):
-        # Extract available Plotly quantitative colors
-        # Just hardcoding a few common ones for simplicity
-        palettes = {
-            "Plotly": px.colors.qualitative.Plotly,
-            "Viridis": px.colors.sequential.Viridis, 
-            "Pastel": px.colors.qualitative.Pastel,
-            "G10": px.colors.qualitative.G10
-        }
-        selected_palette_name = st.selectbox("Color Palette", list(palettes.keys()))
-        selected_palette = palettes[selected_palette_name]
-        
+    with st.sidebar.expander("Section C: Styling", expanded=True):
         points_display = st.radio("Point Display", ["All Points", "Outliers Only", "None"])
         points_map = {"All Points": "all", "Outliers Only": "outliers", "None": False}
         
         notched = st.checkbox("Notched Box", value=False)
-
-    # --- Section D: Dimensions & Scaling ---
-    with st.sidebar.expander("Section D: Dimensions"):
-        col_d1, col_d2 = st.columns(2)
-        with col_d1:
-            chart_width = st.number_input("Width (px)", value=800, step=50)
-        with col_d2:
-            chart_height = st.number_input("Height (px)", value=600, step=50)
-            
-        use_log = st.radio("Y-Axis Scale", ["Linear", "Logarithmic"]) == "Logarithmic"
         
-        use_manual_range = st.checkbox("Manual Y-Range")
-        if use_manual_range:
-            c_min, c_max = st.columns(2)
-            y_min = c_min.number_input("Min", value=0.0)
-            y_max = c_max.number_input("Max", value=100.0)
-            y_range = [y_min, y_max]
-        else:
-            y_range = None
+        st.markdown("### Color Mapping")
+        
+        # G10 Palette - use actual G10 colors but exclude yellow and cyan
+        # G10 colors: #3366CC, #DC3912, #FF9900, #109618, #990099, #0099C6, #DD4477, #66AA00, #B82E2E, #316395
+        # Exclude: #0099C6 (cyan), #66AA00 (lime/yellow-green - yellow-ish)
+        # Reordered: Blue, Green first (default colors), then Red, Orange, Purple, Pink
+        g10_colors_hex = [
+            "#3366CC",  # Blue
+            "#109618",  # Green
+            "#DC3912",  # Red
+            "#FF9900",  # Orange
+            "#990099",  # Purple
+            "#DD4477"   # Pink
+        ]
+        
+        # Map G10 hex colors to readable names
+        g10_color_names = {
+            "#3366CC": "Blue",
+            "#109618": "Green",
+            "#DC3912": "Red",
+            "#FF9900": "Orange",
+            "#990099": "Purple",
+            "#DD4477": "Pink"
+        }
+        
+        st.markdown("**Legend Colors**")
+        
+        # Get unique values for the color group
+        unique_groups = sorted(df[color_col].unique())
+        
+        # Limit to maximum 6 groups
+        if len(unique_groups) > 6:
+            st.warning(f"Only the first 6 groups will be displayed. Found {len(unique_groups)} groups.")
+            unique_groups = unique_groups[:6]
+        
+        color_map = {}
+        
+        for i, group in enumerate(unique_groups):
+            current_default_index = i % len(g10_colors_hex)
+            default_color_hex = g10_colors_hex[current_default_index]
+            
+            # Use columns for layout: [Color Selectbox] [Color Block & Name]
+            # Adjust column width to give more space to the label part
+            c1, c2 = st.columns([1.5, 3])
+            
+            with c1:
+                picked_color_hex = st.selectbox(
+                    "Color",
+                    g10_colors_hex,
+                    index=current_default_index,
+                    key=f"sel_{group}",
+                    format_func=lambda x: g10_color_names[x],
+                    label_visibility="collapsed"
+                )
+            
+            with c2:
+                # Display the Color Block and Group Name
+                st.markdown(
+                    f"""
+                    <div style="display: flex; align-items: center; height: 38px;">
+                        <div style="width: 24px; height: 24px; background-color: {picked_color_hex}; border-radius: 4px; border: 1px solid #ccc; margin-right: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.1);"></div>
+                        <span style="font-weight: 500; font-size: 14px;">{group}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+            
+            color_map[group] = picked_color_hex
+    
+    # --- Data Template Download ---
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### Data Template")
+    
+    # Read the template file
+    template_path = "data-template.xlsx"
+    if os.path.exists(template_path):
+        with open(template_path, "rb") as template_file:
+            template_data = template_file.read()
+            st.sidebar.download_button(
+                label="Download Data Template",
+                data=template_data,
+                file_name="data-template.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+    else:
+        st.sidebar.warning("Template file not found.")
 
     # --- Main Page: Visualization ---
+    
+    # Calculate default Y-axis range based on data
+    volume_max = df['Volume'].max()
+    volume_min = df['Volume'].min()
+    
+    # Default Y max: 15% higher than max datapoint (between 10-20%)
+    default_y_max = int(volume_max * 1.15)
+    # Default Y min: 0
+    default_y_min = 0
+    
+    # Dimensions & Scale Settings (Compact Bar)
+    st.markdown("### Chart Settings")
+    
+    col_d1, col_d2, col_d3, col_d4 = st.columns([1, 1, 1, 1])
+    with col_d1:
+        chart_width = st.number_input("Width (px)", value=800, step=50)
+    with col_d2:
+        chart_height = st.number_input("Height (px)", value=600, step=50)
+    
+    with col_d3:
+        y_min = st.number_input("Y Min", value=default_y_min, step=10)
+    with col_d4:
+        y_max = st.number_input("Y Max", value=default_y_max, step=10)
+    
+    # Always apply range
+    y_range = [y_min, y_max]
+
+    st.markdown("---")
+
+    # Create a copy of dataframe for labeling
+    df_labeled = df.copy()
+    
+    # Apply outer group labels
+    df_labeled[x_axis_col] = df_labeled[x_axis_col].map(outer_group_labels)
+    
+    # Apply inner group labels
+    df_labeled[color_col] = df_labeled[color_col].map(inner_group_labels)
     
     # Build hover data
     hover_data = []
@@ -134,18 +301,19 @@ def main():
         hover_data.append('Comments')
     
     try:
+        # Use inner group for x-axis, outer group for facet columns
+        # This way x-axis shows inner group values (operator 1, operator 2)
+        # and outer group creates separate columns (target volume 50, target volume 100)
         fig = px.box(
-            df,
-            x=x_axis_col,
-            y=y_axis_col,
+            df_labeled,
+            x=color_col,  # Inner group on x-axis
+            y='Volume', # Hardcoded
+            facet_col=x_axis_col,  # Outer group as facets
             color=color_col,
             points=points_map[points_display],
             notched=notched,
             hover_data=hover_data,
-            color_discrete_sequence=selected_palette if selected_palette_name in ["Plotly", "Pastel", "G10"] else None,
-            # For sequential colors like Viridis, we might need a different approach or just pass the list, 
-            # but px.box handles color_discrete_sequence well for categories.
-            log_y=use_log,
+            color_discrete_map={inner_group_labels[k]: v for k, v in color_map.items()},
             width=chart_width,
             height=chart_height,
             title=chart_title
@@ -153,18 +321,25 @@ def main():
         
         # Apply labels and layout updates
         fig.update_layout(
-            xaxis_title=x_label,
+            width=chart_width,
+            height=chart_height,
+            xaxis_title="",  # Remove x-axis title
             yaxis_title=y_label,
-            legend_title=legend_title
+            legend_title=""  # Remove legend title
         )
+        
+        # Update facet column titles to show only outer group labels (remove column name)
+        fig.for_each_annotation(lambda a: a.update(text=a.text.split("=")[-1] if "=" in a.text else a.text))
+        
+        # Remove any x-axis category title by updating all x-axes
+        for axis in fig.layout:
+            if 'xaxis' in axis.lower() and axis != 'xaxis':
+                fig.layout[axis].title.text = ""
         
         if y_range:
             fig.update_yaxes(range=y_range)
             
-        st.plotly_chart(fig)
-        
-        # Configuration Note
-        st.caption(f"Configuration: Grouping by {x_axis_col} > {color_col}. N={len(df)} samples.")
+        st.plotly_chart(fig, use_container_width=False)
         
     except Exception as e:
         st.error(f"Error creating plot: {e}")
