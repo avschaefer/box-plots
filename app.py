@@ -27,9 +27,9 @@ def load_and_clean_data(uploaded_file):
                 df[col] = pd.to_numeric(df[col], errors='coerce')
                 numeric_cols.append(col)
         
-        # Handle Target_Volume column (check both possible names)
+        # Handle Target Volume column (check both possible names - updated to handle space)
         target_volume_col = None
-        for col_name in ['Target_Volume', 'Volume_Target', 'TARGET VOLUME', 'Target Volume']:
+        for col_name in ['Target Volume', 'Target_Volume', 'Volume_Target', 'TARGET VOLUME']:
             if col_name in df.columns:
                 target_volume_col = col_name
                 df[target_volume_col] = df[target_volume_col].astype(str)
@@ -78,10 +78,43 @@ def main():
     if 'Volume' not in numeric_cols:
         st.error("'Volume' column is missing from the data.")
         st.stop()
-
+    
     if not categorical_cols:
         st.error("No categorical columns found (Fluid, Device, Target_Volume, Operator).")
         st.stop()
+    
+    # --- Experiment ID Filter ---
+    experiment_id_col = None
+    for col_name in ['Experiment ID', 'Experiment_ID', 'ExperimentID']:
+        if col_name in df.columns:
+            experiment_id_col = col_name
+            break
+    
+    if experiment_id_col:
+        # Get unique Experiment IDs
+        unique_experiment_ids = sorted(df[experiment_id_col].unique())
+        
+        # Convert to string for consistent handling
+        unique_experiment_ids = [str(id) for id in unique_experiment_ids]
+        
+        # Filter by Experiment ID - start with no selection
+        selected_experiment_ids = st.sidebar.multiselect(
+            "Experiment ID",
+            options=unique_experiment_ids,
+            default=[],  # Start with no selection - user must select
+            help="Select one or more Experiment IDs to filter the data"
+        )
+        
+        if not selected_experiment_ids:
+            st.warning("Please select at least one Experiment ID to view data.")
+            st.stop()
+        
+        # Filter dataframe by selected Experiment IDs
+        df = df[df[experiment_id_col].astype(str).isin(selected_experiment_ids)]
+        
+        if len(df) == 0:
+            st.error("No data found for the selected Experiment ID(s).")
+            st.stop()
 
     # Create display names for categorical columns (replace underscores with spaces)
     def format_column_name(col_name):
@@ -100,9 +133,9 @@ def main():
         idx_outer = 0
         idx_inner = 0
         
-        # Find Target_Volume column for outer group (check various possible names)
+        # Find Target Volume column for outer group (check various possible names - updated to handle space)
         target_volume_idx = None
-        for col_name in ['Target_Volume', 'Volume_Target', 'TARGET VOLUME', 'Target Volume']:
+        for col_name in ['Target Volume', 'Target_Volume', 'Volume_Target', 'TARGET VOLUME']:
             if col_name in categorical_cols:
                 target_volume_idx = categorical_cols.index(col_name)
                 break
