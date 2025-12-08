@@ -58,12 +58,9 @@ def load_and_clean_data(uploaded_file):
         return None, [], []
 
 def main():
-    st.set_page_config(page_title="Box Plot Configurator", layout="wide")
+    st.set_page_config(page_title="Box Plot Generator", layout="wide")
     
     # --- Sidebar: Control Panel ---
-    st.sidebar.title("Box Plot Configurator")
-    st.sidebar.header("Configuration")
-    
     # Upload
     uploaded_file = st.sidebar.file_uploader("Upload Excel File", type=["xlsx"])
     if not uploaded_file:
