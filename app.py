@@ -61,6 +61,23 @@ def main():
     st.set_page_config(page_title="Box Plot Generator", layout="wide")
     
     # --- Sidebar: Control Panel ---
+    # Data Template Download (visible before file upload)
+    st.sidebar.markdown("# Box Plot Generator")
+    template_path = "data-template.xlsx"
+    if os.path.exists(template_path):
+        with open(template_path, "rb") as template_file:
+            template_data = template_file.read()
+            st.sidebar.download_button(
+                label="Download Data Template",
+                data=template_data,
+                file_name="data-template.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+    else:
+        st.sidebar.warning("Template file not found.")
+    
+    st.sidebar.markdown("---")
+    
     # Upload
     uploaded_file = st.sidebar.file_uploader("Upload Excel File", type=["xlsx"])
     if not uploaded_file:
@@ -267,24 +284,6 @@ def main():
                 )
             
             color_map[group] = picked_color_hex
-    
-    # --- Data Template Download ---
-    st.sidebar.markdown("---")
-    st.sidebar.markdown("### Data Template")
-    
-    # Read the template file
-    template_path = "data-template.xlsx"
-    if os.path.exists(template_path):
-        with open(template_path, "rb") as template_file:
-            template_data = template_file.read()
-            st.sidebar.download_button(
-                label="Download Data Template",
-                data=template_data,
-                file_name="data-template.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
-    else:
-        st.sidebar.warning("Template file not found.")
 
     # --- Main Page: Visualization ---
     
